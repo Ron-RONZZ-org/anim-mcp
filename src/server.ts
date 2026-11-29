@@ -26,6 +26,7 @@ import { buildFilmstrip, type FilmstripFrame } from "./eyes/filmstrip.js";
 import { checkContentBounds, checkTextContrast } from "./eyes/audit.js";
 import { checkTextLayout } from "./eyes/textlayout.js";
 import { num } from "./renderer/utils.js";
+import { inspectSvg, sanitizeByDefault } from "./save-guard.js";
 import { checkBytes, checkConfigLimits, countElements, resolveLimits } from "./limits.js";
 import { describeConfig, type DescribeSection } from "./describe.js";
 import { VERSION } from "./version.js";
@@ -387,6 +388,11 @@ export function createServer(): McpServer {
   If the file already exists, a numeric counter is appended before the extension
   to prevent overwriting: design.svg becomes design-1.svg, then design-2.svg.
   The actual saved path is returned in the response.
+
+  **sanitize:** set true (or NAKKAS_SANITIZE=1) to reject content that is unsafe
+  to serve: <script>, event-handler attributes, external href/url targets, CSS
+  @import. render_svg output always passes; this guards the raw content input.
+  The guard rejects rather than rewriting, naming the offending element path.
       `.trim(),
       inputSchema: z.object({
         artifact: z
@@ -407,6 +413,13 @@ export function createServer(): McpServer {
               "design.svg becomes design-1.svg, then design-2.svg, and so on. " +
               "The actual saved path is returned in the response."
           ),
+        sanitize: z
+          .boolean()
+          .optional()
+          .describe(
+            "Reject content that is unsafe to serve (script, event handlers, external href/url, CSS @import). " +
+              "Defaults to NAKKAS_SANITIZE=1 when set, otherwise false."
+          ),
         format: z
           .enum(["auto", "svg", "png"])
           .default("auto")
@@ -426,7 +439,7 @@ export function createServer(): McpServer {
           ),
       }),
     },
-    async ({ artifact, content, outputPath, format, width }) => {
+    async ({ artifact, content, outputPath, sanitize, format, width }) => {
       const start = Date.now();
       try {
         const resolved = resolveContent(content, artifact);
@@ -443,6 +456,24 @@ export function createServer(): McpServer {
             content: [{ type: "text" as const, text: `Input over limit: ${byteLimit}` }],
             isError: true,
           };
+        }
+        if (sanitize ?? sanitizeByDefault()) {
+          const issues = inspectSvg(resolved.svg);
+          if (issues.length > 0) {
+            const formatted = issues.map((issue) => `  • ${issue.path}: ${issue.reason}`).join("\n");
+            console.error(`[nakkas] save GUARD — ${issues.length} unsafe construct(s)`);
+            return {
+              content: [
+                {
+                  type: "text" as const,
+                  text:
+                    `Refusing to save unsafe SVG:\n${formatted}\n\n` +
+                    "Remove the listed constructs, or save without sanitize when the file is for your own machine only.",
+                },
+              ],
+              isError: true,
+            };
+          }
         }
         const savedPath = await saveContent(resolved.svg, outputPath, format, width);
         const elapsed = Date.now() - start;
