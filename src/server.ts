@@ -1,7 +1,7 @@
 /**
  * Nakkas MCP server factory.
  *
- * Builds a fresh server with the render_svg, preview and save tools. The
+ * Builds a fresh server with the render_animation, preview and save tools. The
  * transport decides whether one instance (stdio) or one per request
  * (stateless HTTP) is created.
  *
@@ -26,6 +26,8 @@ import { buildFilmstrip, type FilmstripFrame } from "./eyes/filmstrip.js";
 import { checkContentBounds, checkTextContrast } from "./eyes/audit.js";
 import { checkTextLayout } from "./eyes/textlayout.js";
 import { num } from "./renderer/utils.js";
+import { stat } from "node:fs/promises";
+import { allocateOutputPath, outputDir } from "./ronzz/output.js";
 import { inspectSvg, sanitizeByDefault } from "./save-guard.js";
 import { checkBytes, checkConfigLimits, countElements, resolveLimits } from "./limits.js";
 import { describeConfig, type DescribeSection } from "./describe.js";
@@ -52,13 +54,13 @@ function resolveContent(content?: string, artifact?: string): { svg: string } | 
           (live.length > 0
             ? `Live artifacts: ${live.join(", ")}.`
             : "No artifacts are stored — artifacts live only for the server process lifetime.") +
-          " Re-render with render_svg to get a fresh artifact id.",
+          " Re-render with render_animation to get a fresh artifact id.",
       };
     }
     return { svg: stored };
   }
   if (content !== undefined) return { svg: content };
-  return { error: "Provide either 'artifact' (id from render_svg) or 'content' (SVG string)." };
+  return { error: "Provide either 'artifact' (id from render_animation) or 'content' (SVG string)." };
 }
 
 export function createServer(): McpServer {
@@ -68,18 +70,18 @@ export function createServer(): McpServer {
   });
 
   // ---------------------------------------------------------------------------
-  // Tool: render_svg
+  // Tool: render_animation
   // ---------------------------------------------------------------------------
 
   server.registerTool(
-    "render_svg",
+    "render_animation",
     {
       title: "Render SVG",
       description: `Render animated SVG from JSON config. AI controls all design parameters.
 
-**Workflow:** render_svg returns a PNG preview of the result plus an artifact id — critique the image, revise the config, render again. Iterate at least 3 times before finalizing. The SVG text stays on the server: pass the artifact id to save (and to preview for a different width).
+**Workflow:** render_animation returns a PNG preview of the result plus an artifact id — critique the image, revise the config, render again. Iterate at least 3 times before finalizing. The SVG text stays on the server: pass the artifact id to save (and to preview for a different width).
 
-**output options (response shape, not content):** {"svg":false,"preview":true,"previewWidth":800,"minify":false,"frames":4} — all optional. minify:true collapses whitespace in the stored/saved SVG. frames:N (2-10) replaces the static preview with one filmstrip image sampling the CSS animations at N times — use it to verify motion (rotation direction, timing, easing) since a single preview only shows t=0. SMIL is not sampled.
+**output options (response shape, not content):** {"svg":false,"preview_animation_frame":true,"previewWidth":800,"minify":false,"frames":4} — all optional. minify:true collapses whitespace in the stored/saved SVG. frames:N (2-10) replaces the static preview with one filmstrip image sampling the CSS animations at N times — use it to verify motion (rotation direction, timing, easing) since a single preview only shows t=0. SMIL is not sampled.
 
 **Element types:** rect, circle, ellipse, line, polyline, polygon, path, image, text, textPath, group, use, radial-group, arc-group, grid-group, scatter-group, path-group, parametric
 
@@ -116,7 +118,7 @@ export function createServer(): McpServer {
         const parseResult = SVGConfigSchema.safeParse(rawConfig);
         if (!parseResult.success) {
           const formatted = explainConfigError(rawConfig, parseResult.error);
-          console.error(`[nakkas] render_svg VALIDATION ERROR\n${formatted}`);
+          console.error(`[nakkas] render_animation VALIDATION ERROR\n${formatted}`);
           return {
             content: [
               {
@@ -131,7 +133,7 @@ export function createServer(): McpServer {
 
         const configLimit = checkConfigLimits(config, LIMITS);
         if (configLimit !== null) {
-          console.error(`[nakkas] render_svg LIMIT — ${configLimit}`);
+          console.error(`[nakkas] render_animation LIMIT — ${configLimit}`);
           return {
             content: [{ type: "text" as const, text: `Config over limit: ${configLimit}` }],
             isError: true,
@@ -144,7 +146,7 @@ export function createServer(): McpServer {
         const refErrors = checkReferences(config);
         if (refErrors.length > 0) {
           const formatted = refErrors.map((e) => `  • ${e}`).join("\n");
-          console.error(`[nakkas] render_svg REFERENCE ERROR\n${formatted}`);
+          console.error(`[nakkas] render_animation REFERENCE ERROR\n${formatted}`);
           return {
             content: [
               {
@@ -163,7 +165,7 @@ export function createServer(): McpServer {
         if (out.minify) svg = minifySVG(svg);
         const byteLimit = checkBytes(Buffer.byteLength(svg), LIMITS);
         if (byteLimit !== null) {
-          console.error(`[nakkas] render_svg LIMIT — ${byteLimit}`);
+          console.error(`[nakkas] render_animation LIMIT — ${byteLimit}`);
           return {
             content: [{ type: "text" as const, text: `Output over limit: ${byteLimit}` }],
             isError: true,
@@ -241,7 +243,7 @@ export function createServer(): McpServer {
             const msg = previewErr instanceof Error ? previewErr.message : String(previewErr);
             warnings.push(
               `Preview rendering failed: ${msg}. The SVG itself rendered; ` +
-                `inspect it with preview({artifact:"${artifactId}"}) or re-render with output:{svg:true}.`
+                `inspect it with preview_animation_frame({artifact:"${artifactId}"}) or re-render with output:{svg:true}.`
             );
           }
         }
@@ -249,7 +251,7 @@ export function createServer(): McpServer {
         const summary: string[] = [
           `Rendered OK: artifact "${artifactId}" — ${svg.length} chars, ${elementCount} elements.`,
           ...(frameLine ? [frameLine] : []),
-          `Use save({artifact:"${artifactId}", outputPath:...}) or preview({artifact:"${artifactId}", width:...}); ` +
+          `Use save_animation({artifact:"${artifactId}", name:"..."}) or preview_animation_frame({artifact:"${artifactId}", width:...}); ` +
             `the SVG text does not need to pass through context.`,
         ];
         if (!out.svg) {
@@ -261,14 +263,14 @@ export function createServer(): McpServer {
         content.push({ type: "text", text: summary.join("\n") });
 
         console.error(
-          `[nakkas] render_svg OK — ${artifactId}, ${elementCount} elements, ${svg.length} chars, ${elapsed}ms` +
+          `[nakkas] render_animation OK — ${artifactId}, ${elementCount} elements, ${svg.length} chars, ${elapsed}ms` +
             (warnings.length > 0 ? `, ${warnings.length} warnings` : "")
         );
 
         return { content };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`[nakkas] render_svg ERROR — ${message}`);
+        console.error(`[nakkas] render_animation ERROR — ${message}`);
         return {
           content: [
             {
@@ -287,17 +289,17 @@ export function createServer(): McpServer {
   // ---------------------------------------------------------------------------
 
   server.registerTool(
-    "preview",
+    "preview_animation_frame",
     {
       title: "Preview SVG",
       description: `
 Render SVG content to a PNG image so the AI can visually inspect the output.
 
 **When to use:**
-- render_svg already returns a preview image by default; call this tool to re-preview a stored artifact at a different width, or to preview SVG that did not come from render_svg
+- render_animation already returns a preview image by default; call this tool to re-preview a stored artifact at a different width, or to preview SVG that did not come from render_animation
 - Stop iterating when the visual result matches the intent
 
-**Input:** pass EITHER artifact (id from render_svg, e.g. "art-1" — preferred, no SVG resend) OR content (raw SVG string).
+**Input:** pass EITHER artifact (id from render_animation, e.g. "art-1" — preferred, no SVG resend) OR content (raw SVG string).
 
 **Behavior:**
 - Returns a PNG image (base64) rendered from the SVG
@@ -312,7 +314,7 @@ Render SVG content to a PNG image so the AI can visually inspect the output.
         artifact: z
           .string()
           .optional()
-          .describe('Artifact id returned by render_svg (e.g. "art-1"). Preferred over content.'),
+          .describe('Artifact id returned by render_animation (e.g. "art-1"). Preferred over content.'),
         content: z
           .string()
           .optional()
@@ -365,86 +367,57 @@ Render SVG content to a PNG image so the AI can visually inspect the output.
   );
 
   // ---------------------------------------------------------------------------
-  // Tool: save
+  // Tool: save_animation
   // ---------------------------------------------------------------------------
 
   server.registerTool(
-    "save",
+    "save_animation",
     {
-      title: "Save Content",
-      description: `
-Save rendered content to disk. Format-aware: can save as text or render to raster image.
+      title: "Save animation",
+      description: `Save a rendered animation to the server output directory and return its local path.
 
-IMPORTANT: Use this only AFTER iterating on the design with render_svg's preview images.
-Do not save on the first render. Preview and refine your work first.
+IMPORTANT: Use this only AFTER iterating on the design with render_animation's preview/filmstrip images. Do not save on the first render.
 
-**Input:** pass EITHER artifact (id from render_svg, e.g. "art-1" — preferred, no SVG resend) OR content (raw string).
+**Input:** pass EITHER artifact (id from render_animation, e.g. "art-1" — preferred, no SVG resend) OR content (raw SVG string).
 
-**Format detection:**
-- 'auto' (default): infers format from file extension. .svg saves as text, .png renders to image.
-- 'svg': saves content as a UTF-8 text file
-- 'png': renders the content (assumed SVG) to a PNG image, then saves it
+**Output file:** <name>-<UTCstamp>-<6hex>.<svg|png> inside ANIM_OUTPUT_DIR (${outputDir()}). The absolute path is returned; pass it unchanged to the wiki upload tool (mediawiki-mcp upload-file).
 
-If the file already exists, a numeric counter is appended before the extension
-to prevent overwriting: design.svg becomes design-1.svg, then design-2.svg.
-The actual saved path is returned in the response.
+**Safety:** this build always rejects unsafe SVG (script, event handlers, external href/url targets, CSS @import) and names the offending element path.
 
-**sanitize:** set true (or NAKKAS_SANITIZE=1) to reject content that is unsafe
-to serve: <script>, event-handler attributes, external href/url targets, CSS
-@import. render_svg output always passes; this guards the raw content input.
-The guard rejects rather than rewriting, naming the offending element path.
-    `.trim(),
+**Format:** 'svg' (default — the wiki serves it natively, CSS/SMIL animation preserved) or 'png' (raster still).`,
       inputSchema: z.object({
         artifact: z
           .string()
           .optional()
-          .describe('Artifact id returned by render_svg (e.g. "art-1"). Preferred over content.'),
+          .describe('Artifact id returned by render_animation (e.g. "art-1"). Preferred over content.'),
         content: z
           .string()
           .optional()
           .describe(
-            "Raw content to save. Only needed when the content did not come from render_svg."
+            "Raw SVG to save. Only needed when the content did not come from render_animation."
           ),
-        outputPath: z
+        name: z
           .string()
-          .describe(
-            "File path to save to. The directory must already exist. " +
-              "If the file already exists, a numeric counter is appended before the extension: " +
-              "design.svg becomes design-1.svg, then design-2.svg, and so on. " +
-              "The actual saved path is returned in the response."
-          ),
-        sanitize: z
-          .boolean()
-          .optional()
-          .describe(
-            "Reject content that is unsafe to serve (script, event handlers, external href/url, CSS @import). " +
-              "Defaults to NAKKAS_SANITIZE=1 when set, otherwise false."
-          ),
+          .min(1)
+          .max(120)
+          .describe("File-name slug for the animation, e.g. 'bouncing-ball' or 'glycolysis'."),
         format: z
-          .enum(["auto", "svg", "png"])
-          .default("auto")
-          .describe(
-            "Output format. " +
-              "'auto' infers from file extension (.svg saves as text, .png renders to image). " +
-              "'svg' saves content as a UTF-8 text file. " +
-              "'png' renders SVG content to a PNG image before saving."
-          ),
+          .enum(["svg", "png"])
+          .default("svg")
+          .describe("'svg' saves the animation as text (default); 'png' renders a raster still."),
         width: z
           .number()
           .positive()
           .optional()
-          .describe(
-            "For raster formats (png): render width in pixels. " +
-              "Defaults to the source content's own declared dimensions."
-          ),
+          .describe("For png: render width in pixels; defaults to the SVG's declared width."),
       }),
     },
-    async ({ artifact, content, outputPath, sanitize, format, width }) => {
+    async ({ artifact, content, name, format, width }) => {
       const start = Date.now();
       try {
         const resolved = resolveContent(content, artifact);
         if ("error" in resolved) {
-          console.error(`[nakkas] save INPUT ERROR — ${resolved.error}`);
+          console.error(`[nakkas] save_animation INPUT ERROR — ${resolved.error}`);
           return {
             content: [{ type: "text" as const, text: resolved.error }],
             isError: true,
@@ -457,33 +430,36 @@ The guard rejects rather than rewriting, naming the offending element path.
             isError: true,
           };
         }
-        if (sanitize ?? sanitizeByDefault()) {
-          const issues = inspectSvg(resolved.svg);
-          if (issues.length > 0) {
-            const formatted = issues.map((issue) => `  • ${issue.path}: ${issue.reason}`).join("\n");
-            console.error(`[nakkas] save GUARD — ${issues.length} unsafe construct(s)`);
-            return {
-              content: [
-                {
-                  type: "text" as const,
-                  text:
-                    `Refusing to save unsafe SVG:\n${formatted}\n\n` +
-                    "Remove the listed constructs, or save without sanitize when the file is for your own machine only.",
-                },
-              ],
-              isError: true,
-            };
-          }
+        const issues = inspectSvg(resolved.svg);
+        if (issues.length > 0) {
+          const formatted = issues.map((issue) => `  • ${issue.path}: ${issue.reason}`).join("\n");
+          console.error(`[nakkas] save_animation GUARD — ${issues.length} unsafe construct(s)`);
+          return {
+            content: [
+              {
+                type: "text" as const,
+                text: `Refusing to save unsafe SVG:\n${formatted}`,
+              },
+            ],
+            isError: true,
+          };
         }
+        const outputPath = await allocateOutputPath(name, format === "png" ? "png" : "svg");
         const savedPath = await saveContent(resolved.svg, outputPath, format, width);
+        const { size } = await stat(savedPath);
         const elapsed = Date.now() - start;
-        console.error(`[nakkas] save OK — ${savedPath}, ${elapsed}ms`);
+        console.error(`[nakkas] save_animation OK — ${savedPath}, ${elapsed}ms`);
         return {
-          content: [{ type: "text", text: `Saved to: ${savedPath}` }],
+          content: [
+            {
+              type: "text",
+              text: `Saved animation: ${savedPath} (${size} bytes, ${format})`,
+            },
+          ],
         };
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        console.error(`[nakkas] save ERROR — ${message}`);
+        console.error(`[nakkas] save_animation ERROR — ${message}`);
         return {
           content: [{ type: "text", text: `Error saving file: ${message}` }],
           isError: true,
@@ -491,12 +467,13 @@ The guard rejects rather than rewriting, naming the offending element path.
       }
     }
   );
+
   // -------------------------------------------------------------------------
-  // Tool: describe_config
+  // Tool: describe_animation_schema
   // -------------------------------------------------------------------------
 
   server.registerTool(
-    "describe_config",
+    "describe_animation_schema",
     {
       title: "Describe SVG config",
       description: `Return the SVGConfig reference: canvas, defs, element types and their required fields, CSS/SMIL animation syntax, and the output options.

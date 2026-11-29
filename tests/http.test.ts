@@ -8,6 +8,9 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { startHttp } from "../src/transports/http.js";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const CONFIG = {
   canvas: { width: 200, height: 120 },
@@ -26,8 +29,11 @@ function textOf(content: Array<{ type: string; text?: string }>): string {
 describe("HTTP transport", () => {
   let started: Started;
   let client: Client;
+  let saveDir: string;
 
   beforeAll(async () => {
+    saveDir = await mkdtemp(join(tmpdir(), "anim-mcp-"));
+    process.env.ANIM_OUTPUT_DIR = saveDir;
     started = await startHttp({ port: 0, bind: "127.0.0.1" });
     client = new Client({ name: "nakkas-http-test", version: "0.0.0" });
     await client.connect(
@@ -38,6 +44,8 @@ describe("HTTP transport", () => {
   afterAll(async () => {
     await client.close();
     await started.close();
+    delete process.env.ANIM_OUTPUT_DIR;
+    await rm(saveDir, { recursive: true, force: true });
   });
 
   it("serves a health endpoint", async () => {
@@ -47,18 +55,18 @@ describe("HTTP transport", () => {
     expect(body).toMatchObject({ status: "ok", name: "nakkas" });
   });
 
-  it("lists the three tools", async () => {
+  it("lists the four tools", async () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
-      "describe_config",
-      "preview",
-      "render_svg",
-      "save",
+      "describe_animation_schema",
+      "preview_animation_frame",
+      "render_animation",
+      "save_animation",
     ]);
   });
 
   it("renders and reuses an artifact across requests", async () => {
-    const rendered = await client.callTool({ name: "render_svg", arguments: CONFIG });
+    const rendered = await client.callTool({ name: "render_animation", arguments: CONFIG });
     expect(rendered.isError).toBeFalsy();
     expect(rendered.content.some((block) => block.type === "image")).toBe(true);
 
@@ -66,7 +74,7 @@ describe("HTTP transport", () => {
     expect(artifact).toBeDefined();
 
     const preview = await client.callTool({
-      name: "preview",
+      name: "preview_animation_frame",
       arguments: { artifact, width: 120 },
     });
     expect(preview.isError).toBeFalsy();
@@ -89,5 +97,34 @@ describe("HTTP transport", () => {
       body: "{not json",
     });
     expect(response.status).toBe(400);
+  });
+
+
+  it("saves an animation under ANIM_OUTPUT_DIR", async () => {
+    const rendered = await client.callTool({ name: "render_animation", arguments: CONFIG });
+    const artifact = /artifact "(art-\d+)"/.exec(textOf(rendered.content as never))?.[1];
+    expect(artifact).toBeDefined();
+
+    const saved = await client.callTool({
+      name: "save_animation",
+      arguments: { artifact, name: "Bouncing Ball" },
+    });
+    expect(saved.isError).toBeFalsy();
+    const savedPath = /Saved animation: (\S+)/.exec(textOf(saved.content as never))?.[1];
+    expect(savedPath).toMatch(/\/bouncing-ball-\d{8}T\d{6}Z-[0-9a-f]{6}\.svg$/);
+    expect(savedPath!.startsWith(saveDir + "/")).toBe(true);
+    expect(await readFile(savedPath!, "utf8")).toContain("<svg");
+  });
+
+  it("refuses to save unsafe raw SVG", async () => {
+    const saved = await client.callTool({
+      name: "save_animation",
+      arguments: {
+        name: "unsafe",
+        content: '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>',
+      },
+    });
+    expect(saved.isError).toBe(true);
+    expect(textOf(saved.content as never)).toContain("Refusing to save unsafe SVG");
   });
 });

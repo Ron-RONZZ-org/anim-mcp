@@ -1,7 +1,7 @@
 /**
  * In-memory artifact store for rendered output.
  *
- * render_svg stores its result here and returns a short id instead of the
+ * render_animation stores its result here and returns a short id instead of the
  * full SVG text. preview and save accept that id, so the SVG never has to
  * travel back through the model's context window. Artifacts live for the
  * server process lifetime only; the store is capped and evicts oldest first.

@@ -1,5 +1,5 @@
 /**
- * Main SVGConfig schema — the top-level input for the render_svg tool.
+ * Main SVGConfig schema — the top-level input for the render_animation tool.
  *
  * Structure:
  *   canvas      SVG viewport and dimensions

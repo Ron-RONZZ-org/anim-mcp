@@ -1,5 +1,5 @@
 /**
- * Guards on the model-facing render_svg tool description.
+ * Guards on the model-facing render_animation tool description.
  *
  * The description is the only field guidance the model gets (the slim
  * registration schema is deliberately opaque), so load-bearing lines are
@@ -35,7 +35,7 @@ function renderSvgDescription(): string {
   return source.slice(start, end);
 }
 
-describe("render_svg tool description", () => {
+describe("render_animation tool description", () => {
   const desc = renderSvgDescription();
 
   it("teaches the pattern-group +x outward orientation", () => {
@@ -51,8 +51,9 @@ describe("render_svg tool description", () => {
   });
 
   it("stays inside the token budget (~1100 tokens)", () => {
-    // ~3.8 chars per token on this kind of prose; ceiling leaves headroom
+    // ~3.8 chars per token on this kind of prose; the ronzz fork renames the
+    // tools (render_animation is longer), so the ceiling is 4400; headroom
     // over the current size but blocks unbounded growth.
-    expect(desc.length).toBeLessThan(4300);
+    expect(desc.length).toBeLessThan(4400);
   });
 });

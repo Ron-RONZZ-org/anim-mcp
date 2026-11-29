@@ -1,7 +1,7 @@
 /**
- * Save-time guard for content that did not come from render_svg.
+ * Save-time guard for content that did not come from render_animation.
  *
- * `render_svg` output is safe by construction (the schema cannot express a
+ * `render_animation` output is safe by construction (the schema cannot express a
  * script or an event handler). The `save.content` input can be any SVG string,
  * and an `image.href` can point at an external URL — both are fine for a local
  * file on the author's own machine, but a deployment that serves the saved file

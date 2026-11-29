@@ -1,7 +1,7 @@
 /**
  * Machine-readable description of the SVGConfig language.
  *
- * Exposed to MCP clients as the `describe_config` tool so a model can fetch the
+ * Exposed to MCP clients as the `describe_animation_schema` tool so a model can fetch the
  * field reference on demand instead of discovering it through validation
  * errors. Kept as a hand-written reference (not generated) because ordering and
  * emphasis matter to a reader; `tests/describe.test.ts` guards against element
@@ -62,7 +62,7 @@ Types and their required fields:
 - textPath: pathId, text (here the field IS "text")
 - group: children (shapes/text/use, no nested groups)
 - use: href ("#elementId")
-- radial-group / arc-group / grid-group / scatter-group / path-group: ONE "child" element drawn at the local origin; see the render_svg description for the placement fields
+- radial-group / arc-group / grid-group / scatter-group / path-group: ONE "child" element drawn at the local origin; see the render_animation description for the placement fields
 - parametric: fn (rose, heart, lissajous, spiral, star, superformula, epitrochoid, hypotrochoid, wave)
 
 Text uses "content"; textPath uses "text". Gradient/filter colors must be hex.`;

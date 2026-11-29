@@ -2,7 +2,7 @@
  * Design analysis for rendered SVG configs.
  *
  * Scans the SVGConfig for common quality issues and returns human-readable
- * warnings. These are included in the render_svg response to guide the AI
+ * warnings. These are included in the render_animation response to guide the AI
  * toward better design decisions.
  *
  * Each rule is independent and self-contained. Adding a new rule is as
