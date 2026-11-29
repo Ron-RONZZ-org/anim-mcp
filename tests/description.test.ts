@@ -50,6 +50,13 @@ describe("render_animation tool description", () => {
     expect(desc).toContain("ease-out for entrances");
   });
 
+  it("keeps the output block keys unchanged by the tool rename", () => {
+    // The output block still keys on "preview"; renaming the preview tool must
+    // not leak into the config schema the model has to send.
+    expect(desc).toContain('"preview":true');
+    expect(desc).not.toContain('"preview_animation_frame":');
+  });
+
   it("stays inside the token budget (~1100 tokens)", () => {
     // ~3.8 chars per token on this kind of prose; the ronzz fork renames the
     // tools (render_animation is longer), so the ceiling is 4400; headroom
