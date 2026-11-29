@@ -49,7 +49,12 @@ describe("HTTP transport", () => {
 
   it("lists the three tools", async () => {
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual(["preview", "render_svg", "save"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "describe_config",
+      "preview",
+      "render_svg",
+      "save",
+    ]);
   });
 
   it("renders and reuses an artifact across requests", async () => {
