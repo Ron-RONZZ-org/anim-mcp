@@ -79,6 +79,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The image is arm64-only; the runner is amd64. QEMU boots it for the
+      # smoke check (slow, hence the 120 s readiness window).
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm64
+
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -89,8 +95,8 @@ jobs:
         run: |
           short="$(git rev-parse --short HEAD)"
           image="ghcr.io/ron-ronzz-org/anim-mcp:sha-${short}"
-          docker run -d --rm --name anim-mcp-smoke -p 8000:8000 "$image"
-          for i in $(seq 1 20); do
+          docker run -d --rm --name anim-mcp-smoke --platform linux/arm64 -p 8000:8000 "$image"
+          for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:8000/health | grep -q '"status":"ok"'; then
               docker stop anim-mcp-smoke
               exit 0
